@@ -3,16 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>智慧树自动刷课</title>
+    <title>智慧树自动刷课 & 平时测试</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <header>
       <div class="title">
-        智慧树自动刷课
-        <span class="ver">v0.5.0</span>
+        智慧树刷课 & 测验
+        <span class="ver" id="version">v1.0.0</span>
       </div>
-      <label class="switch" title="总开关">
+      <label class="switch" title="总开关：关闭则刷题和刷课全部停止">
         <input type="checkbox" id="enabled" />
         <span class="slider"></span>
       </label>
@@ -23,13 +23,139 @@
       <div class="status-text" id="statusText">正在读取当前页面…</div>
     </section>
 
+    <!-- 多模型 AI API 与答题模型配置卡片 -->
+    <section class="ai-card" id="aiCard">
+      <div class="ai-card-header">
+        <span class="ai-card-title">AI 答题模型配置</span>
+        <span class="ai-badge warn" id="aiActiveBadge" title="当前生效的答题模型">未配置 API</span>
+      </div>
+
+      <div class="ai-field">
+        <label class="ai-label" for="aiProvider">模型服务商</label>
+        <select id="aiProvider" class="ai-select"></select>
+      </div>
+
+      <div class="ai-field">
+        <label class="ai-label" for="aiApiKey">API Key</label>
+        <div class="ai-key-row">
+          <div class="ai-input-wrap">
+            <input
+              type="password"
+              id="aiApiKey"
+              class="ai-input"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="输入 API Key（自动识别 Gemini / Claude / OpenAI 等）"
+            />
+            <button type="button" id="toggleKeyVis" class="ai-eye-btn" title="显示或隐藏 API Key">显示</button>
+          </div>
+          <button type="button" id="submitApiKey" class="ai-submit-btn" title="提交 API Key 并获取可用模型列表">提交</button>
+        </div>
+      </div>
+
+      <div class="ai-feedback" id="aiFeedback" hidden></div>
+
+      <div class="ai-field" id="modelPickerArea">
+        <div class="ai-label-row">
+          <label class="ai-label" for="aiModel">
+            答题模型
+            <span class="ai-model-count" id="aiModelCount"></span>
+          </label>
+          <button type="button" id="toggleManualModel" class="ai-link-btn">手动填模型</button>
+        </div>
+
+        <input
+          type="text"
+          id="aiModelSearch"
+          class="ai-input ai-search-input"
+          placeholder="搜索筛选模型，如 gemini / flash / claude / deepseek..."
+          hidden
+        />
+
+        <select id="aiModel" class="ai-select" disabled>
+          <option value="">-- 请先输入 API Key 并点击「提交」 --</option>
+        </select>
+
+        <div class="ai-manual-row" id="manualModelBox" hidden>
+          <input
+            type="text"
+            id="manualModelInput"
+            class="ai-input"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="手动输入模型 ID，如 gemini-2.5-flash"
+          />
+          <button type="button" id="saveManualModel" class="ai-mini-primary">应用</button>
+        </div>
+
+        <div class="ai-sub-actions">
+          <button type="button" id="testAiModel" class="btn-mini" disabled>测试当前模型</button>
+          <button type="button" id="clearAiConfig" class="btn-mini ghost">清空当前配置</button>
+        </div>
+      </div>
+
+      <details class="ai-advanced" id="aiAdvanced">
+        <summary>高级设置（自定义接口地址 / 协议 / 联网检索）</summary>
+        <div class="ai-advanced-body">
+          <div class="ai-field" id="aiProtocolRow" hidden>
+            <label class="ai-label" for="aiProtocol">接口协议</label>
+            <select id="aiProtocol" class="ai-select">
+              <option value="openai">OpenAI 兼容 (/chat/completions)</option>
+              <option value="anthropic">Anthropic / Claude (/v1/messages)</option>
+              <option value="gemini">Google Gemini (:generateContent)</option>
+            </select>
+          </div>
+
+          <div class="ai-field">
+            <div class="ai-label-row">
+              <label class="ai-label" for="aiBaseUrl">API 接口地址 (Base URL)</label>
+              <button type="button" id="resetBaseUrl" class="ai-link-btn" hidden>恢复默认</button>
+            </div>
+            <input
+              type="text"
+              id="aiBaseUrl"
+              class="ai-input"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="例如 https://api.openai.com/v1 或中转站地址"
+            />
+          </div>
+
+          <label class="ai-check-row" title="已内置免费 TinyFish 联网检索密钥，开箱即用无需额外配置">
+            <span>启用内置联网检索增强 (TinyFish，免配置)</span>
+            <input type="checkbox" id="tinyfishEnabled" />
+          </label>
+        </div>
+      </details>
+    </section>
+
+    <!-- 功能开关列表 -->
     <section class="rows">
+      <div class="row exam-hero">
+        <label class="exam-label" for="examAutoSolve">平时测试/作业自动刷题 (AI 解题与自动切章)</label>
+        <label class="switch switch-sm" title="开启或关闭平时测试与作业全自动刷题">
+          <input type="checkbox" id="examAutoSolve" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <label class="row">
+        <span>测验做完后自动提交答案</span>
+        <input type="checkbox" id="examAutoSubmit" />
+      </label>
       <label class="row">
         <span>自动静音</span>
         <input type="checkbox" id="mute" />
       </label>
       <label class="row">
-        <span>播完自动下一节</span>
+        <span>播放倍速</span>
+        <select id="speed">
+          <option value="1.5">1.5 倍速（推荐）</option>
+          <option value="1.25">1.25 倍速</option>
+          <option value="1">1.0 倍速（原速）</option>
+        </select>
+      </label>
+      <label class="row" title="当前小节出现完成对勾时立即切换下一节，绝不提前跳集">
+        <span>出对勾后自动下一节</span>
         <input type="checkbox" id="autoNext" />
       </label>
       <label class="row">
@@ -41,62 +167,17 @@
         <input type="checkbox" id="keepPlaying" />
       </label>
       <label class="row">
-        <span>自动答弹题</span>
+        <span>视频弹题自动作答</span>
         <input type="checkbox" id="quiz" />
       </label>
       <label class="row">
-        <span>答题策略</span>
-        <select id="answerStrategy">
-          <option value="first">自动选正解（推荐）</option>
-          <option value="random">随机选</option>
-        </select>
-      </label>
-      <label class="row">
-        <span>页面右下角状态角标</span>
+        <span>页面右下角悬浮面板</span>
         <input type="checkbox" id="showBadge" />
       </label>
     </section>
 
-    <section class="rows ai-box">
-      <label class="row">
-        <span>自动过安全验证（AI 视觉）</span>
-        <input type="checkbox" id="autoCaptcha" />
-      </label>
-      <div id="aiConfigWrap" class="ai-fields">
-        <label class="field">
-          <span>AI 服务商</span>
-          <select id="aiProvider">
-            <option value="siliconflow">硅基流动 SiliconFlow（推荐 Qwen-VL）</option>
-            <option value="deepseek">DeepSeek 官方</option>
-            <option value="dashscope">阿里云百炼 DashScope</option>
-            <option value="zhipu">智谱清言 GLM-4V</option>
-            <option value="openai_custom">自定义 OpenAI 兼容接口</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>API 地址 (Base URL)</span>
-          <input type="text" id="aiBaseUrl" placeholder="https://api.siliconflow.cn/v1" spellcheck="false" />
-        </label>
-        <label class="field">
-          <span>模型名称 (需支持视觉识图)</span>
-          <input type="text" id="aiModel" placeholder="Qwen/Qwen2.5-VL-72B-Instruct" spellcheck="false" />
-        </label>
-        <label class="field">
-          <span>API Key</span>
-          <div class="key-row">
-            <input type="password" id="aiApiKey" placeholder="sk-..." spellcheck="false" autocomplete="off" />
-            <button type="button" id="testAi" class="mini-btn">测试</button>
-          </div>
-        </label>
-        <div class="ai-hint" id="aiHint">
-          用于自动识别「请点击灰色大写U」等 3D 立体字安全验证。
-        </div>
-      </div>
-    </section>
-
-    <section class="stats stats-4">
+    <section class="stats">
       <div class="stat"><b id="quizAnswered">0</b><span>已答弹题</span></div>
-      <div class="stat"><b id="captchaSolved">0</b><span>已过验证</span></div>
       <div class="stat"><b id="nextClicked">0</b><span>切换章节</span></div>
       <div class="stat"><b id="resumeClicked">0</b><span>恢复播放</span></div>
     </section>
@@ -107,9 +188,11 @@
     </section>
 
     <footer>
-      仅供个人学习效率辅助，请遵守平台与学校规则。
+      API 密钥仅保存在本地浏览器扩展中，不会上传或暴露给第三方网页。
     </footer>
 
+    <script src="keys.js"></script>
+    <script src="ai-providers.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

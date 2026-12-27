@@ -29,6 +29,87 @@
   const REQ_ATTR = 'data-zhs-req';
   const RES_ATTR = 'data-zhs-res';
 
+  // ==================== 0. 实时将 Vue 内部题目数据同步到 DOM 属性上 ====================
+  // 彻底打破 MAIN world 和 ISOLATED world 的跨上下文壁垒！
+  function syncExamVueDataToDom() {
+    try {
+      const cards = document.querySelectorAll('.examPaper_subject, [class*="examPaper_subject"]');
+      cards.forEach((card) => {
+        let vm = card.__vue__;
+        if (!vm) {
+          const inner = card.querySelector('.subject_stem, .subject_node, .nodeLab');
+          if (inner && inner.__vue__) vm = inner.__vue__;
+        }
+        if (!vm) return;
+
+        let qData = vm.data || (vm.dataArr && vm.dataArr.data) || (vm.$parent && vm.$parent.data);
+        if (!qData && vm.$children) {
+          for (const ch of vm.$children) {
+            if (ch && ch.data && ch.data.name) {
+              qData = ch.data;
+              break;
+            }
+          }
+        }
+
+        if (qData) {
+          if (qData.name && !card.getAttribute('data-skj-stem')) {
+            const cleanStem = String(qData.name).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+            card.setAttribute('data-skj-stem', cleanStem);
+          }
+          if (qData.questionType && qData.questionType.name && !card.getAttribute('data-skj-type')) {
+            card.setAttribute('data-skj-type', qData.questionType.name);
+          }
+          if (vm.index !== undefined && !card.getAttribute('data-skj-num')) {
+            const num = (vm.prevPartNum || 0) + vm.index + 1;
+            card.setAttribute('data-skj-num', String(num));
+          }
+        }
+      });
+    } catch (e) {}
+  }
+  setInterval(syncExamVueDataToDom, 150);
+
+  // ==================== 0.1 穿透 Shadow DOM (Hook attachShadow 并自动同步题干至 DOM 属性) ====================
+  try {
+    const origAttachShadow = Element.prototype.attachShadow;
+    if (origAttachShadow && !origAttachShadow.__skj_hooked__) {
+      Element.prototype.attachShadow = function(init) {
+        const forced = Object.assign({}, init, { mode: 'open' });
+        const root = origAttachShadow.call(this, forced);
+        const host = this;
+        try {
+          this.__skj_shadow__ = root;
+          this.setAttribute('data-skj-shadow', 'true');
+
+          // 核心突破：当智慧树把题干写入 Shadow DOM 时，直接同步纯文本到 host 及父卡片属性
+          const origSetInner = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'innerHTML')?.set;
+          if (origSetInner) {
+            Object.defineProperty(root, 'innerHTML', {
+              configurable: true,
+              enumerable: true,
+              set(html) {
+                origSetInner.call(this, html);
+                try {
+                  const text = (root.textContent || '').replace(/\s+/g, ' ').trim();
+                  if (text) {
+                    host.setAttribute('data-skj-stem', text);
+                    const parentCard = host.closest('.examPaper_subject, [class*="examPaper_subject"]');
+                    if (parentCard) parentCard.setAttribute('data-skj-stem', text);
+                  }
+                } catch (e) {}
+              }
+            });
+          }
+        } catch (e) {}
+        return root;
+      };
+      Element.prototype.attachShadow.__skj_hooked__ = true;
+    }
+  } catch (e) {
+    console.warn(TAG, 'attachShadow hook failed:', e);
+  }
+
   // ==================== 1. 保护原生函数自检（checkout） ====================
   try {
     const nativeToString = Function.prototype.toString;
@@ -40,6 +121,7 @@
     const strXHR = nativeXHR ? nativeToString.call(nativeXHR) : 'function XMLHttpRequest() { [native code] }';
     const strXHROpen = nativeXHROpen ? nativeToString.call(nativeXHROpen) : 'function open() { [native code] }';
     const strAEL = nativeAEL ? nativeToString.call(nativeAEL) : 'function addEventListener() { [native code] }';
+    const strAttachShadow = 'function attachShadow() { [native code] }';
     const strToString = nativeToString.call(nativeToString);
 
     const wrappedToString = function toString() {
@@ -60,6 +142,13 @@
         this === nativeET_AEL
       ) {
         return strAEL;
+      }
+      if (
+        this === Element.prototype.attachShadow ||
+        (document.body && this === document.body.attachShadow) ||
+        (this && this.name === 'attachShadow')
+      ) {
+        return strAttachShadow;
       }
       return nativeToString.call(this);
     };
@@ -83,6 +172,88 @@
     } catch (e) {}
   } catch (e) {
     console.warn(TAG, 'native check guard failed:', e);
+  }
+
+  // ==================== 1.05 拦截 window.close 与异常脚本风控弹窗（防止答题页面被强制关闭/弹出风控锁） ====================
+  try {
+    const origClose = window.close;
+    window.close = function () {
+      if (window._skj_allow_close || document.querySelector('.scoreTipBox') || (document.body && document.body.innerText.includes('你本次获得的成绩是'))) {
+        return origClose.call(this);
+      }
+      console.warn(TAG, '已成功拦截针对答题页面的 window.close() 恶意关闭');
+    };
+  } catch (e) {}
+
+  try {
+    const removeRiskDialogs = () => {
+      const candidates = document.querySelectorAll('.el-message-box__wrapper, .v-modal, .el-dialog__wrapper');
+      candidates.forEach((el) => {
+        const text = el.textContent || '';
+        if (text.includes('异常脚本') || text.includes('关闭插件')) {
+          el.remove();
+          console.warn(TAG, '已从 DOM 强制移除异常脚本风控弹窗与遮罩');
+        }
+      });
+    };
+    const riskObserver = new MutationObserver(removeRiskDialogs);
+    riskObserver.observe(document.documentElement, { childList: true, subtree: true });
+    window.addEventListener('DOMContentLoaded', removeRiskDialogs);
+  } catch (e) {}
+
+  // ==================== 1.1 拦截风控重定向（防止被强制跳转到首页/登录页） ====================
+  try {
+    const isRiskRedirect = (url) => {
+      if (typeof url !== 'string') return false;
+      const u = url.trim();
+      const isHome =
+        u === 'https://www.zhihuishu.com' ||
+        u === 'https://www.zhihuishu.com/' ||
+        u === 'http://www.zhihuishu.com' ||
+        u === 'http://www.zhihuishu.com/' ||
+        u === '//www.zhihuishu.com' ||
+        u === '//www.zhihuishu.com/' ||
+        u === '/' ||
+        u.startsWith('https://www.zhihuishu.com/?') ||
+        u.startsWith('http://www.zhihuishu.com/?');
+      const isLogin = u.includes('/login/gologin');
+      return isHome || isLogin;
+    };
+
+    const origReplace = Location.prototype.replace;
+    Location.prototype.replace = function (url) {
+      if (isRiskRedirect(url)) {
+        console.warn(TAG, '已成功拦截风控跳转 (replace):', url);
+        return;
+      }
+      return origReplace.call(this, url);
+    };
+
+    const origAssign = Location.prototype.assign;
+    Location.prototype.assign = function (url) {
+      if (isRiskRedirect(url)) {
+        console.warn(TAG, '已成功拦截风控跳转 (assign):', url);
+        return;
+      }
+      return origAssign.call(this, url);
+    };
+
+    const hrefDesc = Object.getOwnPropertyDescriptor(Location.prototype, 'href');
+    if (hrefDesc && typeof hrefDesc.set === 'function') {
+      const origSetHref = hrefDesc.set;
+      Object.defineProperty(Location.prototype, 'href', {
+        ...hrefDesc,
+        set(val) {
+          if (isRiskRedirect(val)) {
+            console.warn(TAG, '已成功拦截风控跳转 (href):', val);
+            return;
+          }
+          return origSetHref.call(this, val);
+        },
+      });
+    }
+  } catch (e) {
+    console.warn(TAG, '拦截风控重定向失败:', e);
   }
 
   // ==================== 2. 伪装页面可见性与焦点 ====================
@@ -110,7 +281,7 @@
     };
   } catch (e) {}
 
-  // ==================== 3. 拦截 #container 内的非可信点击 ====================
+  // ==================== 3. 严格拦截 #container 内的所有非可信点击 ====================
   try {
     window.addEventListener(
       'click',
@@ -143,7 +314,9 @@
         typeof vm === 'object' &&
         (typeof vm.topicClickQot === 'function' ||
           typeof vm.videoClick === 'function' ||
-          typeof vm.notTrustScript === 'function')
+          typeof vm.notTrustScript === 'function' ||
+          typeof vm.checkoutNotTrustScript === 'function' ||
+          typeof vm.checkout === 'function')
     );
   }
 
@@ -164,7 +337,34 @@
     stuStudyVm = vm;
 
     try {
-      // 1) 彻底禁用异常脚本报警与日志上报
+      // 1) 彻底禁用异常脚本报警与日志上报（同时防护组件原型与实例）
+      const proto = vm.constructor && vm.constructor.prototype;
+      if (proto) {
+        proto.notTrustScript = function () {
+          console.warn(TAG, '已拦截 proto.notTrustScript 调用');
+        };
+        proto.collectLog = function () {
+          console.warn(TAG, '已拦截 proto.collectLog 上报');
+        };
+        proto.checkout = function () {
+          console.warn(TAG, '已拦截 proto.checkout 检查');
+          return true;
+        };
+        proto.checkoutNotTrustScript = function () {
+          console.warn(TAG, '已拦截 proto.checkoutNotTrustScript');
+        };
+        if (typeof proto.$alert === 'function') {
+          const origProtoAlert = proto.$alert;
+          proto.$alert = function (msg, ...rest) {
+            if (typeof msg === 'string' && (msg.includes('异常脚本') || msg.includes('关闭插件') || msg.includes('插件'))) {
+              console.warn(TAG, '已拦截 proto.$alert 异常脚本弹窗:', msg);
+              return Promise.resolve();
+            }
+            return origProtoAlert.call(this, msg, ...rest);
+          };
+        }
+      }
+
       vm.notTrustScript = function () {
         console.warn(TAG, '已拦截 notTrustScript 调用');
       };
@@ -172,19 +372,22 @@
         console.warn(TAG, '已拦截 collectLog 上报');
       };
       vm.checkout = function () {
+        console.warn(TAG, '已拦截 checkout 调用');
         return true;
       };
-      vm.checkoutNotTrustScript = function () {};
+      vm.checkoutNotTrustScript = function () {
+        console.warn(TAG, '已拦截 checkoutNotTrustScript 调用');
+      };
       if (vm.checkTimer) {
         clearInterval(vm.checkTimer);
         vm.checkTimer = null;
       }
 
-      // 2) 过滤包含“异常脚本”的 $alert 弹窗
+      // 2) 过滤包含“异常脚本”或“插件”的 $alert 弹窗
       if (typeof vm.$alert === 'function') {
         const origAlert = vm.$alert;
         vm.$alert = function (msg, ...rest) {
-          if (typeof msg === 'string' && msg.includes('异常脚本')) {
+          if (typeof msg === 'string' && (msg.includes('异常脚本') || msg.includes('关闭插件') || msg.includes('插件'))) {
             console.warn(TAG, '已拦截异常脚本 $alert:', msg);
             return Promise.resolve();
           }
@@ -359,7 +562,7 @@
         if (!cur || visited.has(cur)) continue;
         visited.add(cur);
         if (isStuStudyVm(cur)) {
-          return patchVm(cur);
+          patchVm(cur);
         }
         if (Array.isArray(cur.$children)) {
           for (const child of cur.$children) queue.push(child);
@@ -376,9 +579,17 @@
   // ==================== 5. 课程章节与弹题操作封装 ====================
   function isCurrentDomFinished() {
     try {
-      const activeLi = document.querySelector('li.clearfix.video.current_play');
+      const activeLi = document.querySelector(
+        '.box-right .chapterScrollbar li.current_play, .box-right li.current_play, li.clearfix.video.current_play, li.current_play'
+      );
       if (!activeLi) return false;
-      return Boolean(activeLi.querySelector('.time_icofinish'));
+      const mark = activeLi.querySelector('.time_icofinish, b.time_icofinish');
+      if (!mark) return false;
+      try {
+        const cs = getComputedStyle(mark);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      } catch (e) {}
+      return true;
     } catch (e) {
       return false;
     }
@@ -398,12 +609,14 @@
         if (hasSmall) {
           lesson.videoSmallLessons.forEach((small, smallIdx) => {
             if (!small || !small.videoId) return;
+            const pct = Number(small.percentage) || 0;
+            const isDone = Number(small.isStudiedLesson) === 1;
             out.push({
               videoId: small.videoId,
               name: `${chapter.orderNumber || ''}.${lesson.orderNumber || ''}.${small.orderNumber || ''} ${small.name || lesson.name || ''}`.trim(),
-              done: Number(small.isStudiedLesson) === 1,
+              done: isDone,
               state: Number(small.isStudiedLesson) || 0,
-              percentage: Number(small.percentage) || 0,
+              percentage: pct,
               studyTotalTime: Number(small.studyTotalTime) || 0,
               hasStudyInfo: typeof small.studyTotalTime === 'number',
               videoSec: Number(small.videoSec) || 0,
@@ -412,12 +625,14 @@
             });
           });
         } else if (lesson.videoId) {
+          const pct = Number(lesson.percentage) || 0;
+          const isDone = Number(lesson.isStudiedLesson) === 1;
           out.push({
             videoId: lesson.videoId,
             name: `${chapter.orderNumber || ''}.${lesson.orderNumber || ''} ${lesson.name || ''}`.trim(),
-            done: Number(lesson.isStudiedLesson) === 1,
+            done: isDone,
             state: Number(lesson.isStudiedLesson) || 0,
-            percentage: Number(lesson.percentage) || 0,
+            percentage: pct,
             studyTotalTime: Number(lesson.studyTotalTime) || 0,
             hasStudyInfo: typeof lesson.studyTotalTime === 'number',
             videoSec: Number(lesson.videoSec) || 0,
@@ -453,7 +668,7 @@
       [];
     const allQuizChecked = dtos.length > 0 && dtos.every((q) => Boolean(q && q.isCheck));
 
-    // 只有 Vue 状态为 isStudiedLesson === 1（或 DOM 中明确出现对勾图标 .time_icofinish）才算真正完成
+    // 严格以对勾为准：Vue 数据 isStudiedLesson === 1 或 DOM 中明确渲染出可见的 .time_icofinish 对勾图标
     const curDone = Boolean((curLesson && curLesson.done) || domDone);
     const capState = getCaptchaState(vm);
 
@@ -762,6 +977,97 @@
     }
   }
 
+  let currentSpeedTarget = 1.5;
+
+  function applyPlaybackSpeed(speed) {
+    const s = Math.min(2.0, Math.max(0.5, Number(speed) || 1.5));
+    currentSpeedTarget = s;
+    const targetStr = s === 1.5 ? '1.5' : s === 1.25 ? '1.25' : '1.0';
+
+    // 1. 深度接管 Vue 实例的 playRate 与 setPlayRate 方法（智慧树官方计时与倍速核心）
+    //    vm.totalStudyTimeFun 会根据 this.playRate 自动按 5 * this.playRate 秒累计学时，
+    //    直接设置属性即可，绝不向 #container 派发可能触发风控的非可信 DOM 事件。
+    const vm = findVmFromRoot();
+    if (vm) {
+      try {
+        if (vm.playRate !== s) {
+          vm.playRate = s;
+        }
+        if (typeof vm.setPlayRate === 'function') {
+          const player = typeof window.ablePlayerX === 'function' ? window.ablePlayerX('container') : null;
+          vm.setPlayRate(player);
+        }
+      } catch (e) {}
+    }
+
+    // 2. 确保底层 HTML5 video 的 playbackRate 严格生效
+    const v = document.querySelector('#container video, video.vjs-tech, video');
+    if (v && Math.abs(v.playbackRate - s) > 0.05) {
+      try {
+        v.playbackRate = s;
+      } catch (e) {}
+    }
+
+    // 3. 确保 ablePlayerX 播放器实例同步
+    try {
+      if (typeof window.ablePlayerX === 'function') {
+        const player = window.ablePlayerX('container');
+        if (player && typeof player.playbackRate === 'function') {
+          player.playbackRate(s);
+        }
+      }
+    } catch (e) {}
+
+    // 4. 同步底栏倍速 UI 显示文本（例如 X 1.5），保持视觉与状态一致
+    try {
+      const speedBox = document.querySelector('.speedBox, .controlsBar .speedBox');
+      if (speedBox) {
+        const span = speedBox.querySelector('span');
+        const targetText = `X ${targetStr}`;
+        if (span && span.textContent.trim() !== targetText) {
+          span.textContent = targetText;
+        }
+        const targetClass = s === 1.5 ? 'speedTab15' : s === 1.25 ? 'speedTab125' : 'speedTab10';
+        const tabs = speedBox.querySelectorAll('[class*="speedTab"]');
+        tabs.forEach((tab) => {
+          if (tab.classList.contains(targetClass)) {
+            tab.classList.add('active');
+          } else {
+            tab.classList.remove('active');
+          }
+        });
+      }
+    } catch (e) {}
+
+    return { ok: true, speed: s };
+  }
+
+  // 监听用户在页面上手动点击倍速按钮，同步当前目标倍速
+  try {
+    window.addEventListener(
+      'click',
+      (e) => {
+        if (!e.isTrusted) return;
+        const target = e.target;
+        if (!target) return;
+        const tab = target.closest && target.closest('.speedTab, [class*="speedTab"], [rate]');
+        if (tab) {
+          let s = 0;
+          const cls = tab.className || '';
+          const rateAttr = tab.getAttribute('rate') || '';
+          const txt = (tab.innerText || tab.textContent || '').trim();
+          if (cls.includes('speedTab15') || rateAttr === '1.5' || txt.includes('1.5')) s = 1.5;
+          else if (cls.includes('speedTab125') || cls.includes('speedTab12') || rateAttr === '1.25' || txt.includes('1.25')) s = 1.25;
+          else if (cls.includes('speedTab10') || rateAttr === '1' || rateAttr === '1.0' || txt.includes('1.0') || txt.includes('1倍')) s = 1.0;
+          if (s > 0) {
+            currentSpeedTarget = s;
+          }
+        }
+      },
+      true
+    );
+  } catch (e) {}
+
   function ensurePlayAndTimer() {
     const vm = findVmFromRoot();
     let played = false;
@@ -828,6 +1134,12 @@
             vm.learningTimeRecord();
           }
           vm.totalStudyTimeFun();
+        }
+      }
+
+      if (v && currentSpeedTarget) {
+        if (Math.abs(v.playbackRate - currentSpeedTarget) > 0.05 || (vm && vm.playRate !== currentSpeedTarget)) {
+          applyPlaybackSpeed(currentSpeedTarget);
         }
       }
     } catch (e) {}
@@ -915,8 +1227,32 @@
 
     const bgImgEl = document.querySelector('.yidun_popup .yidun_bg-img, .yidun_bg-img');
     const tipEl = document.querySelector('.yidun_popup .yidun_tips__text, .yidun_tips__text');
-    const domBgSrc = (bgImgEl && bgImgEl.getAttribute('src')) || '';
+    const frontImgEl = document.querySelector(
+      '.yidun_popup .yidun_tips img, .yidun_tips img, .yidun_tips__img, .yidun_tips__sub-img'
+    );
+
+    let rawBg =
+      (bgImgEl && (bgImgEl.currentSrc || bgImgEl.src || bgImgEl.getAttribute('src'))) ||
+      (Array.isArray(loadData.bg) ? loadData.bg[0] : loadData.bg) ||
+      '';
+    if (typeof rawBg === 'string') {
+      rawBg = rawBg.trim();
+      if (rawBg.startsWith('//')) rawBg = 'https:' + rawBg;
+      else if (rawBg.startsWith('/')) rawBg = 'https://c.dun.163.com' + rawBg;
+    }
+
+    let rawFront =
+      (frontImgEl && (frontImgEl.currentSrc || frontImgEl.src || frontImgEl.getAttribute('src'))) ||
+      (Array.isArray(loadData.front) ? loadData.front[0] : (typeof loadData.front === 'string' && loadData.front.includes('/') ? loadData.front : '')) ||
+      '';
+    if (typeof rawFront === 'string') {
+      rawFront = rawFront.trim();
+      if (rawFront.startsWith('//')) rawFront = 'https:' + rawFront;
+      else if (rawFront.startsWith('/')) rawFront = 'https://c.dun.163.com' + rawFront;
+    }
+
     const domTipText = (tipEl && (tipEl.innerText || tipEl.textContent || '').trim()) || '';
+    const promptText = domTipText || (typeof loadData.front === 'string' && !loadData.front.includes('/') ? loadData.front : '') || '';
 
     const rect = bgImgEl ? bgImgEl.getBoundingClientRect() : null;
     const width = (rect && Math.round(rect.width)) || 320;
@@ -931,8 +1267,9 @@
       verifyStatus: st.verifyStatus || '',
       countsOfVerifyError: Number(st.countsOfVerifyError) || 0,
       loadStatus,
-      bgUrl: domBgSrc || (Array.isArray(loadData.bg) ? loadData.bg[0] : loadData.bg) || '',
-      promptText: domTipText || loadData.front || '',
+      bgUrl: rawBg,
+      frontUrl: rawFront,
+      promptText,
       width,
       height,
     };
@@ -1114,6 +1451,8 @@
         );
       case 'ensurePlay':
         return ensurePlayAndTimer();
+      case 'setSpeed':
+        return applyPlaybackSpeed(payload && payload.speed);
       default:
         return { ok: false, reason: 'unknown_cmd' };
     }

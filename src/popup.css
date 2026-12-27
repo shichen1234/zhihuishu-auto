@@ -2,8 +2,11 @@
   --bg: #12151a;
   --panel: #1b2027;
   --line: #2a313b;
+  --input-bg: #0d1117;
   --text: #e6edf3;
   --muted: #8b949e;
+  --blue: #409eff;
+  --blue-hover: #5aaeff;
   --green: #3fb950;
   --red: #f85149;
   --yellow: #d29922;
@@ -14,7 +17,7 @@
 }
 
 body {
-  width: 340px;
+  width: 380px;
   margin: 0;
   padding: 14px;
   background: var(--bg);
@@ -26,7 +29,7 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .title {
@@ -47,6 +50,11 @@ header {
   width: 42px;
   height: 24px;
   flex: none;
+}
+
+.switch.switch-sm {
+  width: 36px;
+  height: 20px;
 }
 
 .switch input {
@@ -76,6 +84,11 @@ header {
   transition: transform 0.2s;
 }
 
+.switch.switch-sm .slider::before {
+  width: 14px;
+  height: 14px;
+}
+
 .switch input:checked + .slider {
   background: var(--green);
 }
@@ -84,12 +97,16 @@ header {
   transform: translateX(18px);
 }
 
+.switch.switch-sm input:checked + .slider::before {
+  transform: translateX(16px);
+}
+
 /* 状态 */
 .status {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -125,6 +142,303 @@ header {
   white-space: nowrap;
 }
 
+/* AI 模型配置卡片 */
+.ai-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--blue);
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.ai-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ai-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  flex: none;
+}
+
+.ai-badge {
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 2px 7px;
+  border-radius: 999px;
+  max-width: 225px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-badge.ok {
+  background: rgba(63, 185, 80, 0.16);
+  color: #56d364;
+  border: 1px solid rgba(63, 185, 80, 0.35);
+}
+
+.ai-badge.warn {
+  background: rgba(210, 153, 34, 0.16);
+  color: #e3b341;
+  border: 1px solid rgba(210, 153, 34, 0.35);
+}
+
+.ai-field {
+  margin-bottom: 8px;
+}
+
+.ai-field:last-child {
+  margin-bottom: 0;
+}
+
+.ai-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.ai-label {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.ai-label-row .ai-label {
+  margin-bottom: 0;
+}
+
+.ai-model-count {
+  color: #58a6ff;
+  margin-left: 4px;
+}
+
+.ai-select,
+.ai-input {
+  width: 100%;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.ai-select:focus,
+.ai-input:focus {
+  border-color: var(--blue);
+}
+
+.ai-select:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+  opacity: 0.85;
+}
+
+.ai-key-row,
+.ai-manual-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.ai-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-input-wrap .ai-input {
+  padding-right: 42px;
+}
+
+.ai-eye-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  flex: none;
+  padding: 2px 5px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ai-eye-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ai-submit-btn,
+.ai-mini-primary {
+  flex: none;
+  padding: 0 12px;
+  border: 1px solid rgba(64, 158, 255, 0.5);
+  border-radius: 6px;
+  background: var(--blue);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ai-submit-btn:hover:not(:disabled),
+.ai-mini-primary:hover:not(:disabled) {
+  background: var(--blue-hover);
+  border-color: var(--blue-hover);
+}
+
+.ai-submit-btn:disabled,
+.ai-mini-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ai-feedback {
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 6px 8px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+  word-break: break-word;
+}
+
+.ai-feedback.info {
+  background: rgba(64, 158, 255, 0.12);
+  color: #79c0ff;
+  border: 1px solid rgba(64, 158, 255, 0.28);
+}
+
+.ai-feedback.ok {
+  background: rgba(63, 185, 80, 0.12);
+  color: #56d364;
+  border: 1px solid rgba(63, 185, 80, 0.3);
+}
+
+.ai-feedback.error {
+  background: rgba(248, 81, 73, 0.12);
+  color: #ff7b72;
+  border: 1px solid rgba(248, 81, 73, 0.32);
+}
+
+.ai-search-input {
+  margin-bottom: 5px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+}
+
+.ai-manual-row {
+  margin-top: 6px;
+}
+
+.ai-link-btn {
+  flex: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #58a6ff;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ai-link-btn:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+
+.ai-sub-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.btn-mini {
+  flex: 1;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #21262d;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.btn-mini:hover:not(:disabled) {
+  border-color: #3d444d;
+  background: #262c34;
+}
+
+.btn-mini:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-mini.ghost {
+  color: var(--muted);
+}
+
+.ai-advanced {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+
+.ai-advanced summary {
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.ai-advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+.ai-advanced summary::before {
+  content: "▸ ";
+  color: var(--muted);
+}
+
+.ai-advanced[open] summary::before {
+  content: "▾ ";
+}
+
+.ai-advanced-body {
+  margin-top: 8px;
+}
+
+.ai-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+  padding-top: 2px;
+}
+
+.ai-check-row input[type="checkbox"] {
+  accent-color: var(--green);
+  width: 14px;
+  height: 14px;
+}
+
 /* 选项 */
 .rows {
   background: var(--panel);
@@ -154,7 +468,7 @@ header {
 }
 
 .row select {
-  background: #0d1117;
+  background: var(--input-bg);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -162,69 +476,21 @@ header {
   font-size: 12px;
 }
 
-/* AI 视觉验证配置区 */
-.ai-fields {
-  padding: 6px 0 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.field select,
-.field input[type="text"],
-.field input[type="password"] {
-  width: 100%;
-  background: #0d1117;
-  color: var(--text);
-  border: 1px solid var(--line);
+.row.exam-hero {
+  background: rgba(64, 158, 255, 0.12);
+  border-left: 3px solid var(--blue);
+  border-bottom: none;
   border-radius: 6px;
-  padding: 5px 7px;
-  font-size: 12px;
-  outline: none;
+  padding: 8px 8px 8px 10px;
+  margin: 2px 0 4px;
+  font-weight: 600;
+  gap: 8px;
+  cursor: default;
 }
 
-.field input:focus,
-.field select:focus {
-  border-color: #388bfd;
-}
-
-.key-row {
-  display: flex;
-  gap: 6px;
-}
-
-.key-row input {
+.row.exam-hero .exam-label {
   flex: 1;
-}
-
-.mini-btn {
-  flex: none;
-  padding: 4px 10px;
-  font-size: 11px;
-  border-radius: 6px;
-}
-
-.ai-hint {
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.4;
-  margin-top: 2px;
-}
-
-.ai-hint.ok {
-  color: var(--green);
-}
-
-.ai-hint.err {
-  color: var(--red);
+  cursor: pointer;
 }
 
 /* 统计 */
@@ -233,11 +499,6 @@ header {
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
   margin-bottom: 10px;
-}
-
-.stats.stats-4 {
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
 }
 
 .stat {
@@ -268,7 +529,7 @@ header {
   margin-bottom: 10px;
 }
 
-button {
+.actions button {
   flex: 1;
   padding: 8px 10px;
   border: 1px solid var(--line);
@@ -279,12 +540,12 @@ button {
   cursor: pointer;
 }
 
-button:hover {
+.actions button:hover {
   border-color: #3d444d;
   background: #262c34;
 }
 
-button.ghost {
+.actions button.ghost {
   color: var(--muted);
 }
 

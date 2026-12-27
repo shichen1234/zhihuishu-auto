@@ -13,10 +13,16 @@
  * 平台改版时优先改这里。
  */
 window.ZHS_CONFIG = {
-  version: '0.5.0',
+  version: '0.5.4',
 
   selectors: {
     video: ['#container video', 'video.vjs-tech', 'video'],
+
+    // 播放器倍速选项
+    speedBox: ['.speedBox', '.speedTab', '.controlsBar .speedBox'],
+    speedTab15: ['.speedTab15', '.speedBox .speedTab15', '[rate="1.5"]'],
+    speedTab125: ['.speedTab125', '.speedTab12', '.speedBox .speedTab125', '[rate="1.25"]'],
+    speedTab10: ['.speedTab10', '.speedBox .speedTab10', '[rate="1"]', '[rate="1.0"]'],
 
     // 弹题弹窗
     quizDialog: [
@@ -42,7 +48,7 @@ window.ZHS_CONFIG = {
       '.box-right li.clearfix.video',
       'li.clearfix.video',
     ],
-    chapterDone: ['.time_icofinish'],
+    chapterDone: ['.time_icofinish', 'b.time_icofinish'],
     chapterTest: ['li.chapter-test'],
     chapterActiveClass: 'current_play',
   },

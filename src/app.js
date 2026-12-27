@@ -28,7 +28,7 @@
   const DEFAULTS = {
     enabled: true,
     mute: true,
-    speed: 1,
+    speed: 1.5,
     autoNext: true,
     skipCompleted: true,
     keepPlaying: true,
@@ -36,11 +36,15 @@
     answerStrategy: 'first',
     showBadge: false,
     debug: true,
-    autoCaptcha: true,
+    autoCaptcha: false,
     aiProvider: 'siliconflow',
+    aiProtocol: 'openai',
     aiBaseUrl: 'https://api.siliconflow.cn/v1',
     aiApiKey: '',
-    aiModel: 'Qwen/Qwen2.5-VL-72B-Instruct',
+    aiModel: '',
+    aiModels: [],
+    providerProfiles: {},
+    aiVisionModel: '',
   };
 
   const S = {
@@ -166,6 +170,31 @@
     try {
       const got = await chrome.storage.local.get(['settings', 'stats']);
       S.settings = { ...DEFAULTS, ...(got.settings || {}) };
+      let changed = false;
+      if (!S.settings._migratedV100CustomApi) {
+        if (!String(S.settings.aiApiKey || '').trim()) {
+          S.settings.aiModel = '';
+          S.settings.aiModels = [];
+        }
+        if (!S.settings.providerProfiles || typeof S.settings.providerProfiles !== 'object') {
+          S.settings.providerProfiles = {};
+        }
+        S.settings.aiVisionModel = '';
+        S.settings.autoCaptcha = false;
+        S.settings._migratedV100CustomApi = true;
+        changed = true;
+      }
+      // 迁移旧版本未配置或默认 1x 的情况，自动升级为推荐的 1.5x
+      if (!got.settings || !got.settings._speedMigrated) {
+        S.settings.speed = 1.5;
+        S.settings._speedMigrated = true;
+        changed = true;
+      }
+      if (changed) {
+        try {
+          chrome.storage.local.set({ settings: S.settings });
+        } catch (e) {}
+      }
       if (got.stats) S.stats = { ...S.stats, ...got.stats };
     } catch (e) {
       warn('读取配置失败，使用默认值', e);
@@ -180,15 +209,57 @@
     }, 800);
   }
 
+  function applySpeed(v, speed) {
+    const s = Math.min(1.8, Math.max(0.5, Number(speed !== undefined ? speed : S.settings.speed) || 1.5));
+    if (v && Math.abs(v.playbackRate - s) > 0.05) {
+      try {
+        v.playbackRate = s;
+      } catch (e) {}
+    }
+    // 由 MAIN world 深度接管 Vue 实例的 playRate / setPlayRate，安全且原生，无需派发 DOM 点击
+    callMainWorld('setSpeed', { speed: s });
+  }
+
   function bindStorage() {
     try {
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local' || !changes.settings) return;
         S.settings = { ...DEFAULTS, ...(changes.settings.newValue || {}) };
         log('设置已更新', S.settings);
+        const v = ensureVideo();
+        if (v) applySpeed(v);
+        tick();
       });
     } catch (e) {}
   }
+
+  // 监听用户在页面播放器控制栏上手动点击倍速按钮的动作，尊重并保存用户的手动选择
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (!e.isTrusted) return;
+      const target = e.target;
+      if (!target || !target.closest) return;
+      const speedTab = target.closest(
+        '.speedBox, .speedList, [class*="speedTab"], [rate]'
+      );
+      if (speedTab) {
+        setTimeout(() => {
+          const v = ensureVideo();
+          if (v && v.playbackRate > 0 && Math.abs(v.playbackRate - S.settings.speed) > 0.05) {
+            log('检测到用户手动调整了播放器倍速为:', v.playbackRate);
+            S.settings.speed = v.playbackRate;
+            S.settings._speedMigrated = true;
+            callMainWorld('setSpeed', { speed: v.playbackRate });
+            try {
+              chrome.storage.local.set({ settings: S.settings });
+            } catch (err) {}
+          }
+        }, 300);
+      }
+    },
+    true
+  );
 
   // ---------- 章节完成度判定 ----------
 
@@ -206,8 +277,15 @@
   }
 
   function isDoneChapter(el) {
+    if (!el) return false;
     for (const sel of toArr(SEL.chapterDone)) {
-      try { if (el.querySelector(sel)) return true; } catch (e) {}
+      try {
+        const mark = el.querySelector(sel);
+        if (mark) {
+          const cs = getComputedStyle(mark);
+          if (cs.display !== 'none' && cs.visibility !== 'hidden') return true;
+        }
+      } catch (e) {}
     }
     return false;
   }
@@ -219,7 +297,8 @@
   }
 
   /**
-   * 判断当前正在播放的小节是否真正结算为“已完成”（出现对勾 .time_icofinish 或 Vue isStudiedLesson === 1）。
+   * 判断当前正在播放的小节是否真正学完并变成对勾（DOM 出现可见的 .time_icofinish 或 Vue isStudiedLesson === 1）。
+   * 严格以对勾为准，绝不在未出对勾前提前跳转。
    */
   function isCurrentLessonDone(st) {
     if (st && st.hasVm) {
@@ -251,6 +330,25 @@
     if (S.boundVideo === v) return;
     S.boundVideo = v;
 
+    applySpeed(v);
+
+    const onPlayOrLoad = () => {
+      applySpeed(v);
+    };
+    v.addEventListener('play', onPlayOrLoad);
+    v.addEventListener('playing', onPlayOrLoad);
+    v.addEventListener('loadedmetadata', onPlayOrLoad);
+    v.addEventListener('canplay', onPlayOrLoad);
+
+    v.addEventListener('ratechange', () => {
+      if (v.seeking) return;
+      const targetSpeed = Math.min(1.8, Math.max(0.5, Number(S.settings.speed) || 1.5));
+      if (Math.abs(v.playbackRate - targetSpeed) > 0.05) {
+        log('播放器倍速偏离目标设置，重新同步为:', targetSpeed);
+        applySpeed(v, targetSpeed);
+      }
+    });
+
     v.addEventListener('ended', () => {
       S.endedSrc = v.currentSrc || v.src || '';
       scheduleEndCheck(rand(2800, 4800));
@@ -280,7 +378,7 @@
       if (S.settings.enabled && t - S.lastTimeupdateSyncAt >= 1000) {
         S.lastTimeupdateSyncAt = t;
         callMainWorld('ensurePlay');
-        checkReplayCompletedMidway();
+        checkLessonCompletionMidway();
       }
     });
 
@@ -486,26 +584,10 @@
     return false;
   }
 
-  /**
-   * 尝试将页面上的 .yidun_bg-img 转为 Base64 DataURL（若跨域污染则交由 background fetch）
-   */
-  function tryCaptureImgDataUrl(imgEl) {
-    if (!imgEl || !imgEl.complete || !imgEl.naturalWidth) return '';
-    try {
-      const c = document.createElement('canvas');
-      c.width = imgEl.naturalWidth || 320;
-      c.height = imgEl.naturalHeight || 160;
-      const ctx = c.getContext('2d');
-      ctx.drawImage(imgEl, 0, 0);
-      return c.toDataURL('image/jpeg', 0.92);
-    } catch (e) {
-      return '';
-    }
-  }
+  // ---------- 安全验证状态提示（已移除付费视觉模型，需手动完成点选验证） ----------
 
   async function handleCaptcha() {
-    if (!S.settings.enabled || S.settings.autoCaptcha === false) return;
-    if (S.captchaBusy) return;
+    if (!S.settings.enabled) return;
 
     const cap = callMainWorld('getCaptchaState');
     if (!cap || !cap.open) {
@@ -515,95 +597,8 @@
     }
 
     S.captchaOpen = true;
-    if (!String(S.settings.aiApiKey || '').trim()) {
-      S.captchaErrorHint = '未配置 AI API Key';
-      renderBadge();
-      return;
-    }
-
-    // 避免对同一个正在验证中或刚点过的 token 重复并发请求
-    if (cap.verifyStatus === 'verifying' || cap.verifyStatus === 'success') return;
-    if (cap.loadStatus && cap.loadStatus !== 'done') return;
-    if (!cap.bgUrl || !cap.promptText) return;
-
-    const tokenKey = `${cap.token || ''}|${cap.bgUrl}|${cap.promptText}`;
-    if (tokenKey === S.lastCaptchaToken) {
-      const elapsed = now() - S.lastCaptchaAttemptAt;
-      if (elapsed < 4500) return;
-      // 若同一张图 5 秒后仍停留在弹窗中（例如 AI 解析失败或点击未触发刷新），主动刷新换一张新图再试
-      if (elapsed >= 5000 && elapsed < 12000) {
-        log('当前验证码图片停留超时，主动刷新换一张新图重试');
-        callMainWorld('refreshCaptcha');
-        S.lastCaptchaAttemptAt = now();
-        return;
-      }
-    }
-
-    S.captchaBusy = true;
-    S.captchaErrorHint = '';
+    S.captchaErrorHint = '请手动点击完成安全验证';
     renderBadge();
-
-    try {
-      await sleep(rand(700, 1200));
-
-      const freshCap = callMainWorld('getCaptchaState');
-      if (!freshCap || !freshCap.open) return;
-      if (!freshCap.bgUrl || !freshCap.promptText) return;
-
-      const bgImgEl = document.querySelector('.yidun_popup .yidun_bg-img, .yidun_bg-img');
-      const imageDataUrl = tryCaptureImgDataUrl(bgImgEl);
-
-      log(`检测到安全验证：「${freshCap.promptText}」，正在调用 AI 视觉定位 (${S.settings.aiModel})…`);
-      S.lastCaptchaToken = `${freshCap.token || ''}|${freshCap.bgUrl}|${freshCap.promptText}`;
-      S.lastCaptchaAttemptAt = now();
-
-      const aiRes = await chrome.runtime.sendMessage({
-        type: 'ZHS_SOLVE_CAPTCHA',
-        payload: {
-          imageUrl: freshCap.bgUrl,
-          imageDataUrl: imageDataUrl || undefined,
-          promptText: freshCap.promptText,
-          width: freshCap.width || 320,
-          height: freshCap.height || 160,
-        },
-      });
-
-      if (!aiRes || !aiRes.ok) {
-        const errMsg = (aiRes && aiRes.error) || 'AI 识别失败';
-        S.captchaErrorHint = errMsg;
-        warn('安全验证 AI 识别未成功：', errMsg);
-        renderBadge();
-        return;
-      }
-
-      log(`AI 识别坐标: (${aiRes.x}, ${aiRes.y})，原始回复: ${String(aiRes.raw || '').replace(/\s+/g, ' ')}`);
-      await sleep(rand(250, 550));
-
-      const clickRes = callMainWorld('submitCaptchaClick', { x: aiRes.x, y: aiRes.y });
-      log('已提交安全验证点击:', clickRes);
-
-      // 等待 1.8s 检查验证结果：若通过则自动恢复视频播放；若失败易盾将在 1.2s 后自动刷新下一张图
-      await sleep(1800);
-      const afterCap = callMainWorld('getCaptchaState');
-      if (!afterCap || !afterCap.open || afterCap.verifyStatus === 'success') {
-        S.stats.captchaSolved = (S.stats.captchaSolved || 0) + 1;
-        saveStats();
-        S.captchaOpen = false;
-        S.captchaErrorHint = '';
-        log('安全验证已通过！恢复视频播放与进度记录');
-        await sleep(rand(600, 1000));
-        const v = ensureVideo();
-        if (v && S.settings.keepPlaying) tryPlay(v);
-      } else {
-        log('本次点击未通过验证，等待自动刷新后重试…');
-      }
-    } catch (e) {
-      warn('安全验证处理异常:', e);
-    } finally {
-      S.captchaBusy = false;
-      S.captchaOpen = isCaptchaActive();
-      renderBadge();
-    }
   }
 
   // ---------- 平台拦截检测 ----------
@@ -661,23 +656,38 @@
     renderBadge();
   }
 
+  let lastCheckedVideoId = '';
+
   /**
-   * 在重播补时长期间，一旦检测到当前小节已经变成“已完成”（出现对勾），
-   * 先触发一次进度入库保存，随后自动切到下一集。
+   * 无论在正常播放还是重播补时长期间，一旦检测到当前小节已达到 100% 或出现完成对勾，
+   * 立即触发一次入库保存，并自动平滑切换到下一集，无需死等视频播完到最后一秒。
    */
-  function checkReplayCompletedMidway() {
-    if (!S.replayingVideoId || S.replayDoneAdvancePending) return;
+  function checkLessonCompletionMidway() {
+    if (!S.settings.enabled || !S.settings.autoNext) return;
+    if (S.advancePending || S.replayDoneAdvancePending) return;
+    if (S.quizOpen || S.captchaOpen) return;
+    if (now() < S.nextLockUntil) return;
+
     const st = callMainWorld('getState');
-    if (st && st.lastViewVideoId && S.replayingVideoId !== 'current' && st.lastViewVideoId !== S.replayingVideoId) {
+    if (!st) return;
+
+    if (st.lastViewVideoId && st.lastViewVideoId !== lastCheckedVideoId) {
+      lastCheckedVideoId = st.lastViewVideoId;
+      S.replayDoneAdvancePending = false;
       S.replayingVideoId = '';
-      S.replayCount = 0;
-      return;
     }
+
+    if (st.testDialog || st.captchaOpen || st.faceVisible) return;
 
     if (isCurrentLessonDone(st)) {
       S.replayDoneAdvancePending = true;
       callMainWorld('flushProgress');
-      log(`重播补时长成功：当前小节「${(st && st.curName) || ''}」已显示完成对勾，即将切换下一集`);
+
+      const name = (st && st.curName) || '';
+      const pct = (st && typeof st.curPercentage === 'number') ? `${st.curPercentage}%` : '100%';
+      const isReplaying = Boolean(S.replayingVideoId);
+
+      log(`当前小节「${name}」已正式显示完成对勾，准备切换下一集`);
 
       setTimeout(() => {
         S.replayingVideoId = '';
@@ -687,7 +697,7 @@
         if (S.settings.enabled && S.settings.autoNext) {
           advance();
         }
-      }, rand(5000, 8000));
+      }, isReplaying ? rand(2000, 3000) : rand(1200, 2000));
     }
   }
 
@@ -712,7 +722,7 @@
     });
 
     if (res && res.ok) {
-      S.nextLockUntil = now() + 18000;
+      S.nextLockUntil = now() + 6000;
       S.stats.nextClicked++;
       saveStats();
       log('已切换到下一未完成节：', res.name);
@@ -744,7 +754,7 @@
     if (S.settings.skipCompleted !== false) {
       const firstUnfinishedDom = items.find((el, i) => i !== idx && !isDoneChapter(el));
       if (firstUnfinishedDom) {
-        S.nextLockUntil = now() + 18000;
+        S.nextLockUntil = now() + 6000;
         clickEl(firstUnfinishedDom);
         S.stats.nextClicked++;
         saveStats();
@@ -755,7 +765,7 @@
 
     for (let i = idx + 1; i < items.length; i++) {
       if (S.settings.skipCompleted && isDoneChapter(items[i])) continue;
-      S.nextLockUntil = now() + 18000;
+      S.nextLockUntil = now() + 6000;
       clickEl(items[i]);
       S.stats.nextClicked++;
       saveStats();
@@ -784,6 +794,7 @@
       if (!atEnd) return;
 
       const st = callMainWorld('getState');
+      // 视频播到底时严格检查：若尚未出现完成对勾，从头重播当前小节补足时长；一旦中途或末尾出对勾立即切集
       if (!isCurrentLessonDone(st)) {
         replayCurrentVideo(st);
         return;
@@ -973,7 +984,7 @@
     }
 
     maybeJumpToUnfinished();
-    checkReplayCompletedMidway();
+    checkLessonCompletionMidway();
 
     const v = ensureVideo();
     if (!v) {
@@ -986,9 +997,9 @@
       try { v.muted = true; } catch (e) {}
     }
 
-    const speed = Math.min(1.8, Math.max(0.5, Number(S.settings.speed) || 1));
-    if (v.playbackRate !== speed) {
-      try { v.playbackRate = speed; } catch (e) {}
+    const speed = Math.min(1.8, Math.max(0.5, Number(S.settings.speed) || 1.5));
+    if (Math.abs(v.playbackRate - speed) > 0.05) {
+      applySpeed(v, speed);
     }
 
     const quizActive = Boolean((st && st.testDialog) || findQuizDialog());
@@ -1027,6 +1038,7 @@
       ok: true,
       href: location.href,
       enabled: S.settings.enabled,
+      speed: S.video ? S.video.playbackRate : (Number(S.settings.speed) || 1.5),
       hasVideo: !!S.video,
       hasVm: Boolean(st && st.hasVm),
       paused: S.video ? S.video.paused : null,

@@ -1,34 +1,81 @@
 {
   "manifest_version": 3,
-  "name": "智慧树自动刷课",
-  "version": "0.5.0",
-  "description": "自动播放智慧树共享课视频、自动作答弹题、自动过网易易盾安全验证、未满进度自动重播、自动切换下一节。",
+  "name": "智慧树自动刷课 & 平时测试AI作答",
+  "version": "1.0.0",
+  "description": "智慧树自动播放视频、防折半进度重播；作业考试列表全自动推进，内置免费 TinyFish 联网检索增强，支持用户自定义各大模型 API（硅基流动、DeepSeek、ChatGPT/OpenAI、Claude/Claude Code、Gemini、通义千问、智谱、Kimi、OpenRouter 及自定义中转），提交密钥自动拉取可用模型列表并自由切换答题模型。",
   "permissions": ["storage"],
   "host_permissions": [
-    "*://studyvideoh5.zhihuishu.com/*",
+    "*://*.zhihuishu.com/*",
+    "*://*.chaoxing.com/*",
+    "*://*.xuexitong.com/*",
+    "*://*.icve.com.cn/*",
+    "*://*.icourse163.org/*",
+    "*://*.xuetangx.com/*",
     "*://*.126.net/*",
     "*://*.163.com/*",
     "*://*.netease.com/*",
-    "https://*/*"
+    "https://*/*",
+    "http://*/*"
   ],
   "background": {
     "service_worker": "src/background.js"
   },
   "action": {
-    "default_title": "智慧树自动刷课",
+    "default_title": "智慧树自动刷课 & 平时测试AI作答",
     "default_popup": "src/popup.html"
   },
   "content_scripts": [
     {
-      "matches": ["*://studyvideoh5.zhihuishu.com/*"],
+      "matches": [
+        "*://studyvideoh5.zhihuishu.com/*",
+        "*://onlineexamh5new.zhihuishu.com/*",
+        "*://*.zhihuishu.com/*"
+      ],
       "js": ["src/main-world.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
+      "matches": [
+        "*://*.zhihuishu.com/*",
+        "*://*.chaoxing.com/*",
+        "*://*.xuexitong.com/*",
+        "*://*.icve.com.cn/*",
+        "*://*.icourse163.org/*",
+        "*://*.xuetangx.com/*"
+      ],
+      "js": ["src/keys.js", "src/bridge.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "*://*.zhihuishu.com/*",
+        "*://*.chaoxing.com/*",
+        "*://*.xuexitong.com/*",
+        "*://*.icve.com.cn/*",
+        "*://*.icourse163.org/*",
+        "*://*.xuetangx.com/*"
+      ],
+      "js": ["gm-polyfill.js", "shuakejiang.user.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
       "matches": ["*://studyvideoh5.zhihuishu.com/*"],
-      "js": ["src/config.js", "src/app.js"],
+      "js": ["src/keys.js", "src/config.js", "src/app.js"],
       "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "gm-polyfill.js",
+        "shuakejiang.user.js",
+        "src/main-world.js"
+      ],
+      "matches": ["<all_urls>"]
     }
   ]
 }
