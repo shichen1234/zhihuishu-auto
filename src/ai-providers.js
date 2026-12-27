@@ -405,12 +405,14 @@
         {
           'x-api-key': apiKey,
           'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true',
         },
         ...(!isOfficial
           ? [
               {
                 Authorization: `Bearer ${apiKey}`,
                 'anthropic-version': '2023-06-01',
+                'anthropic-dangerous-direct-browser-access': 'true',
               },
             ]
           : []),
@@ -427,19 +429,22 @@
             throw new Error('Claude 模型列表返回非 JSON 格式');
           }
           const items = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
-          return items
-            .map((m) => {
-              const id = String(m?.id || m?.name || '').trim();
-              if (!id) return null;
-              const displayName = String(m?.display_name || m?.displayName || '').trim();
-              return {
-                id,
-                label: displayName && displayName.toLowerCase() !== id.toLowerCase()
-                  ? `${displayName} (${id})`
-                  : id,
-              };
-            })
-            .filter(Boolean);
+          return {
+            resolvedBaseUrl: url.replace(/\/models(?:\?.*)?$/i, ''),
+            models: items
+              .map((m) => {
+                const id = String(m?.id || m?.name || '').trim();
+                if (!id) return null;
+                const displayName = String(m?.display_name || m?.displayName || '').trim();
+                return {
+                  id,
+                  label: displayName && displayName.toLowerCase() !== id.toLowerCase()
+                    ? `${displayName} (${id})`
+                    : id,
+                };
+              })
+              .filter(Boolean),
+          };
         }
         lastErr = { status: res.status, message: parseErrorDetail(res.status, text) };
         if (res.status !== 401 && res.status !== 403 && res.status !== 404) {
@@ -459,17 +464,24 @@
 
     const urls = [];
     if (providerId === 'siliconflow' || /siliconflow/i.test(baseUrl)) {
-      urls.push(`${baseUrl}/models?sub_type=chat`);
+      urls.push({ url: `${baseUrl}/models?sub_type=chat`, resolvedBaseUrl: baseUrl });
     }
-    urls.push(`${baseUrl}/models`);
+    urls.push({ url: `${baseUrl}/models`, resolvedBaseUrl: baseUrl });
+    if (!/\/v\d+(?:alpha|beta)?$/i.test(baseUrl)) {
+      urls.push({ url: `${baseUrl}/v1/models`, resolvedBaseUrl: `${baseUrl}/v1` });
+    }
 
     let lastErr = null;
-    for (const url of urls) {
+    for (let i = 0; i < urls.length; i++) {
+      const { url, resolvedBaseUrl } = urls[i];
       const res = await fetchWithTimeout(url, { method: 'GET', headers }, timeoutMs);
       const text = await res.text();
       if (!res.ok) {
         lastErr = { status: res.status, message: parseErrorDetail(res.status, text) };
-        if (urls.length > 1 && url.includes('sub_type=')) continue;
+        const hasNext = i < urls.length - 1;
+        if (hasNext && (url.includes('sub_type=') || res.status === 404 || res.status === 405)) {
+          continue;
+        }
         const err = new Error(lastErr.message);
         err.status = res.status;
         throw err;
@@ -479,6 +491,7 @@
       try {
         data = JSON.parse(text);
       } catch (e) {
+        if (i < urls.length - 1) continue;
         throw new Error('模型列表返回非 JSON 格式，请检查 API 地址是否正确');
       }
 
@@ -503,8 +516,8 @@
         })
         .filter(Boolean);
 
-      if (parsed.length > 0 || url === urls[urls.length - 1]) {
-        return parsed;
+      if (parsed.length > 0 || i === urls.length - 1) {
+        return { resolvedBaseUrl, models: parsed };
       }
     }
 
@@ -517,7 +530,7 @@
     const providerId = opts.provider || 'siliconflow';
     const apiKey = String(opts.apiKey || '').trim();
     const protocol = resolveProtocol(providerId, opts.protocol, opts.baseUrl);
-    const baseUrl = normalizeBaseUrl(providerId, opts.baseUrl, protocol);
+    let baseUrl = normalizeBaseUrl(providerId, opts.baseUrl, protocol);
     const timeoutMs = Number(opts.timeout) || 20000;
 
     if (!baseUrl) {
@@ -532,9 +545,13 @@
       if (protocol === 'gemini') {
         rawModels = await fetchGeminiModels(baseUrl, apiKey, timeoutMs);
       } else if (protocol === 'anthropic') {
-        rawModels = await fetchAnthropicModels(baseUrl, apiKey, timeoutMs);
+        const res = await fetchAnthropicModels(baseUrl, apiKey, timeoutMs);
+        rawModels = res.models;
+        if (res.resolvedBaseUrl) baseUrl = res.resolvedBaseUrl;
       } else {
-        rawModels = await fetchOpenAIModels(providerId, baseUrl, apiKey, timeoutMs);
+        const res = await fetchOpenAIModels(providerId, baseUrl, apiKey, timeoutMs);
+        rawModels = res.models;
+        if (res.resolvedBaseUrl) baseUrl = res.resolvedBaseUrl;
       }
 
       const models = filterAndSortModels(rawModels, providerId, baseUrl);
@@ -604,25 +621,31 @@
       userParts.push({ text: String(prompt || '') });
     }
 
-    const buildBody = (useJsonMime) => {
+    const isThinkingGemini = /gemini-2\.5|gemini-3|thinking/i.test(cleanModel);
+    const buildBody = (useJsonMime, useSystemInstruction) => {
+      const minTokens = isThinkingGemini ? 4096 : 2048;
       const generationConfig = {
         temperature: typeof temperature === 'number' ? temperature : 0.1,
-        maxOutputTokens: Math.max(Number(maxTokens) || 2048, 2048),
+        maxOutputTokens: Math.max(Number(maxTokens) || minTokens, minTokens),
       };
       if (useJsonMime) {
         generationConfig.responseMimeType = 'application/json';
       }
+      const partsToSend =
+        !useSystemInstruction && systemPrompt
+          ? [{ text: `${String(systemPrompt)}\n\n` }, ...userParts]
+          : userParts;
       const body = {
-        contents: [{ role: 'user', parts: userParts }],
+        contents: [{ role: 'user', parts: partsToSend }],
         generationConfig,
       };
-      if (systemPrompt) {
+      if (useSystemInstruction && systemPrompt) {
         body.systemInstruction = { parts: [{ text: String(systemPrompt) }] };
       }
       return body;
     };
 
-    const sendOnce = async (useQueryKey, useJsonMime) => {
+    const sendOnce = async (useQueryKey, useJsonMime, useSystemInstruction) => {
       const url = useQueryKey && apiKey
         ? `${baseUrl}/${modelPath}:generateContent?key=${encodeURIComponent(apiKey)}`
         : `${baseUrl}/${modelPath}:generateContent`;
@@ -634,7 +657,7 @@
         {
           method: 'POST',
           headers,
-          body: JSON.stringify(buildBody(useJsonMime)),
+          body: JSON.stringify(buildBody(useJsonMime, useSystemInstruction)),
         },
         timeout
       );
@@ -644,16 +667,27 @@
 
     let useQueryKey = false;
     let useJsonMime = Boolean(jsonMode);
-    let { res, text } = await sendOnce(useQueryKey, useJsonMime);
+    let useSystemInstruction = !/^gemma-/i.test(cleanModel);
+    let { res, text } = await sendOnce(useQueryKey, useJsonMime, useSystemInstruction);
 
     if ((res.status === 401 || res.status === 403) && apiKey) {
       useQueryKey = true;
-      ({ res, text } = await sendOnce(useQueryKey, useJsonMime));
+      ({ res, text } = await sendOnce(useQueryKey, useJsonMime, useSystemInstruction));
     }
 
-    if (res.status === 400 && useJsonMime && /response_mime_type|json|mime/i.test(text)) {
-      useJsonMime = false;
-      ({ res, text } = await sendOnce(useQueryKey, useJsonMime));
+    if (res.status === 400) {
+      let retry = false;
+      if (useJsonMime && /response_mime_type|json|mime/i.test(text)) {
+        useJsonMime = false;
+        retry = true;
+      }
+      if (useSystemInstruction && /Developer instruction|system_instruction|systemInstruction/i.test(text)) {
+        useSystemInstruction = false;
+        retry = true;
+      }
+      if (retry) {
+        ({ res, text } = await sendOnce(useQueryKey, useJsonMime, useSystemInstruction));
+      }
     }
 
     if (!res.ok) {
@@ -735,6 +769,7 @@
           'Content-Type': 'application/json',
           'x-api-key': apiKey,
           'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true',
         },
         ...(!isOfficial
           ? [
@@ -742,6 +777,7 @@
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${apiKey}`,
                 'anthropic-version': '2023-06-01',
+                'anthropic-dangerous-direct-browser-access': 'true',
               },
             ]
           : []),
@@ -798,7 +834,8 @@
     messages.push({ role: 'user', content: prompt });
 
     const buildBody = ({ allowThinkingToggle = true, allowTemperature = true, allowJsonFormat = true, useMaxCompletionTokens = isOpenAIReasoning } = {}) => {
-      const targetMaxTokens = Math.max(Number(maxTokens) || (isGeneralReasoning ? 4096 : 1536), 1024);
+      const minTokens = isGeneralReasoning ? 4096 : 1024;
+      const targetMaxTokens = Math.max(Number(maxTokens) || (isGeneralReasoning ? 4096 : 1536), minTokens);
       const body = {
         model: chosenModel,
         messages,
